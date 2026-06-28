@@ -1,0 +1,14 @@
+# Configuração do LiteLLM Proxy
+#
+# Aqui expomos UM único modelo interno chamado "developer-assistant".
+# Esse nome é o nome interno da gateway: a aplicação só conhece "developer-assistant",
+# não sabe (e não precisa saber) qual provider/modelo real está por trás.
+model_list:
+  - model_name: developer-assistant           # nome interno exposto pela gateway
+    litellm_params:
+      model: openai/gpt-4.1-mini       # modelo real por trás (OpenAI)
+      api_key: os.environ/OPENAI_API_KEY  # chave real da OpenAI, lida do ambiente
+
+# A master key protege o acesso ao proxy. A aplicação se autentica com ela.
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

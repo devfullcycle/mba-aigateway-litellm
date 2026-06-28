@@ -1,0 +1,19 @@
+# Variáveis de ambiente (nunca commitar chaves reais)
+.env
+
+# Ambientes virtuais Python
+.venv/
+venv/
+
+# Cache do Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Sistema operacional
+.DS_Store
+
+# Editores
+.idea/
+.vscode/

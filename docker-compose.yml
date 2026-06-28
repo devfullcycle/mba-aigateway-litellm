@@ -1,0 +1,17 @@
+services:
+  litellm-proxy:
+    # Imagem oficial do LiteLLM Proxy
+    image: ghcr.io/berriai/litellm:main-stable
+    container_name: litellm-proxy
+    ports:
+      - "4000:4000"          # expõe a porta 4000 do proxy
+    environment:
+      # Chave real da OpenAI (usada internamente pelo proxy)
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      # Master key local que protege o acesso ao proxy
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+    volumes:
+      # Monta o config.yaml dentro do container
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    # Sobe o proxy apontando para o nosso config
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
