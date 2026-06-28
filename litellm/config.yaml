@@ -1,31 +1,30 @@
 # Configuração do LiteLLM Proxy
 #
-# Aqui expomos uma capacidade principal e uma alternativa técnica.
-# A aplicação só conhece o nome interno "developer-assistant" e NÃO sabe
-# qual provider/modelo físico está por trás, nem que existe um backup.
+# Capacidade interna para classificar tickets de suporte, com uma alternativa
+# técnica para fallback. A aplicação só conhece "support-ticket-classifier" e
+# NÃO sabe qual provider/modelo físico está por trás, nem que existe um backup.
 model_list:
   # Capacidade PRINCIPAL -> por trás, OpenAI.
   # É a única capacidade que a aplicação chama diretamente.
-  - model_name: developer-assistant            # nome interno exposto pela gateway
+  - model_name: support-ticket-classifier          # nome interno exposto pela gateway
     litellm_params:
-      model: openai/gpt-4.1-mini               # modelo físico (OpenAI)
-      api_key: os.environ/OPENAI_API_KEY       # chave real da OpenAI
+      model: openai/gpt-4.1-mini                    # modelo físico (OpenAI)
+      api_key: os.environ/OPENAI_API_KEY            # chave real da OpenAI
 
   # Alternativa TÉCNICA -> por trás, Anthropic.
   # Existe apenas para o Proxy usar como backup; a aplicação não a chama.
-  # Atenção: fallback técnico NÃO garante resposta semanticamente equivalente
-  # (é outro provider/modelo, com comportamento e estilo diferentes).
-  - model_name: developer-assistant-backup     # nome interno só para fallback
+  # Atenção: fallback técnico NÃO garante resposta semanticamente equivalente.
+  - model_name: support-ticket-classifier-backup    # nome interno só para fallback
     litellm_params:
-      model: anthropic/claude-sonnet-4-6       # modelo físico (Anthropic)
-      api_key: os.environ/ANTHROPIC_API_KEY    # chave real da Anthropic
+      model: anthropic/claude-sonnet-4-6            # modelo físico (Anthropic)
+      api_key: os.environ/ANTHROPIC_API_KEY         # chave real da Anthropic
 
-# Fallback técnico: se "developer-assistant" falhar (após os retries),
-# o Proxy tenta "developer-assistant-backup" automaticamente.
+# Fallback técnico: se "support-ticket-classifier" falhar (após os retries),
+# o Proxy tenta "support-ticket-classifier-backup" automaticamente.
 # Tudo isso acontece dentro do Proxy — a aplicação não sabe que há backup.
 litellm_settings:
   fallbacks:
-    - developer-assistant: ["developer-assistant-backup"]
+    - support-ticket-classifier: ["support-ticket-classifier-backup"]
 
 # A master key protege o acesso ao proxy. A aplicação se autentica com ela.
 general_settings:

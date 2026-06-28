@@ -1,22 +1,23 @@
 """
-Exemplo mínimo de aplicação chamando o LiteLLM Proxy.
+Classificação de ticket de suporte via LiteLLM Proxy.
 
 Arquitetura demonstrada:
 
-    Aplicação Python  ->  LiteLLM Proxy  ->  OpenAI
+    Aplicação Python  ->  LiteLLM Proxy  ->  OpenAI ou Anthropic (fallback)
 
-Pontos importantes:
-1. A aplicação NÃO chama mais a OpenAI diretamente.
-2. A aplicação chama o LiteLLM Proxy (via HTTP, em http://localhost:4000).
-3. A aplicação escolhe uma CAPACIDADE INTERNA da gateway (developer-assistant
-   ou architecture-advisor), não um modelo direto do provider. Ela não sabe que
-   developer-assistant usa OpenAI e architecture-advisor usa Anthropic — isso é
-   decidido no proxy.
+Ponto didático deste exemplo (o limite do fallback técnico):
+- O FALLBACK TÉCNICO responde a pergunta "foi possível tentar outro caminho?".
+  Isso é resolvido no Proxy: se o provider principal falhar, ele tenta o backup.
+- A VALIDAÇÃO DA RESPOSTA responde a outra pergunta: "o resultado serve para o
+  caso de uso?". Uma resposta HTTP 200 ainda pode ser inválida para a regra do
+  produto (JSON malformado, categoria inválida, confiança baixa...).
+- Essa decisão ainda pertence à APLICAÇÃO, não ao Proxy.
 
-Usamos o SDK da OpenAI apenas como um client HTTP compatível com a API OpenAI.
-Nenhum framework, nenhum SDK do LiteLLM é usado aqui.
+A aplicação só conhece o nome interno da gateway: "support-ticket-classifier".
+Ela não chama o backup diretamente nem importa SDKs nativos dos providers.
 """
 
+import json
 import os
 import sys
 
@@ -26,50 +27,106 @@ from openai import OpenAI
 # Carrega variáveis do .env (LITELLM_MASTER_KEY etc.)
 load_dotenv()
 
-# Capacidade interna escolhida pela aplicação, vinda de AI_GATEWAY_MODEL.
-# É um nome INTERNO da gateway (não é "gpt-4.1-mini" nem "claude-..." aqui!).
-# Default: "developer-assistant" se a variável não estiver definida.
-MODEL = os.environ.get("AI_GATEWAY_MODEL", "developer-assistant")
+# Capacidade interna da gateway. A app NÃO chama o backup diretamente —
+# o fallback técnico (se houver) é resolvido dentro do Proxy.
+MODEL = "support-ticket-classifier"
 
-# Pergunta padrão caso nenhuma seja passada na linha de comando
-DEFAULT_QUESTION = (
-    "O que é uma AI Gateway e por que ela é importante em aplicações com IA?"
-)
+# Categorias permitidas pela regra do produto.
+ALLOWED_CATEGORIES = {"billing", "technical", "account", "other"}
 
+# Limite de confiança abaixo do qual o ticket deveria ir para revisão humana.
+CONFIDENCE_THRESHOLD = 0.7
+
+# Mensagem padrão caso nenhuma seja passada na linha de comando.
+DEFAULT_MESSAGE = "Fui cobrado duas vezes na minha assinatura e quero resolver isso."
+
+# O system prompt exige resposta ESTRITAMENTE em JSON, no formato esperado.
 SYSTEM_PROMPT = (
-    "Você é um arquiteto de software explicando IA para desenvolvedores. "
-    "Responda de forma didática, prática e objetiva. O tema é AI Gateway. "
-    "Explique o conceito conectando com problemas reais de aplicações que "
-    "chamam modelos de IA em produção. Responda com 2 parágrafos."
+    "Você é um classificador de tickets de suporte. "
+    "Responda ESTRITAMENTE em JSON válido, sem texto fora do JSON, "
+    "exatamente neste formato: "
+    '{"category":"billing|technical|account|other","confidence":0.0,'
+    '"reason":"explicação curta"}. '
+    "category deve ser uma de: billing, technical, account, other. "
+    "confidence deve ser um número entre 0.0 e 1.0."
 )
 
 
 def main() -> None:
-    # O client aponta para o LiteLLM Proxy, NÃO para api.openai.com.
-    # base_url = endereço do proxy; api_key = master key local do proxy.
+    # O client aponta para o LiteLLM Proxy, NÃO para o provider.
     client = OpenAI(
         base_url="http://localhost:4000",
         api_key=os.environ["LITELLM_MASTER_KEY"],
     )
 
-    # Pergunta vinda da linha de comando, ou a padrão
-    question = " ".join(sys.argv[1:]).strip() or DEFAULT_QUESTION
+    # Mensagem de suporte vinda da linha de comando, ou a padrão.
+    message = " ".join(sys.argv[1:]).strip() or DEFAULT_MESSAGE
 
-    # Chamada compatível com a API OpenAI, mas resolvida pelo proxy.
-    # O "model" aqui é uma capacidade interna da gateway, não um modelo do provider.
+    # Chamada à capacidade interna. Se o provider principal falhar, o Proxy
+    # já pode ter usado o backup — mas isso é transparente para a aplicação.
     response = client.chat.completions.create(
         model=MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": question},
+            {"role": "user", "content": message},
         ],
     )
 
-    print(f"Modelo:   {MODEL}")
-    print(f"Pergunta: {question}")
+    raw = response.choices[0].message.content
+
+    print(f"Modelo interno: {MODEL}")
+    print(f"Mensagem:       {message}")
     print()
-    print("Resposta:")
-    print(response.choices[0].message.content)
+    print("Resposta crua do modelo:")
+    print(raw)
+    print()
+
+    # --- A partir daqui, a APLICAÇÃO decide se a resposta serve ao fluxo ---
+    # O fallback técnico só garante que houve uma tentativa (status 200).
+    # A validação abaixo é quem garante que o resultado é utilizável.
+
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        print("Resposta INVÁLIDA: o JSON não pôde ser interpretado.")
+        print("O fallback técnico pode ter funcionado, mas a resposta não "
+              "serve para o fluxo.")
+        return
+
+    # 4. campos obrigatórios existem?
+    if not all(k in data for k in ("category", "confidence", "reason")):
+        print("Resposta INVÁLIDA: faltam campos obrigatórios.")
+        print("O fallback técnico pode ter funcionado, mas a resposta não "
+              "serve para o fluxo.")
+        return
+
+    # 5. category está nas categorias permitidas?
+    if data["category"] not in ALLOWED_CATEGORIES:
+        print(f"Resposta INVÁLIDA: categoria '{data['category']}' não permitida.")
+        print("O fallback técnico pode ter funcionado, mas a resposta não "
+              "serve para o fluxo.")
+        return
+
+    # 6. confidence é número?
+    if not isinstance(data["confidence"], (int, float)) or isinstance(
+        data["confidence"], bool
+    ):
+        print("Resposta INVÁLIDA: 'confidence' não é um número.")
+        print("O fallback técnico pode ter funcionado, mas a resposta não "
+              "serve para o fluxo.")
+        return
+
+    # Resposta válida: imprime categoria, confiança e motivo.
+    print("Resposta VÁLIDA para o fluxo:")
+    print(f"  Categoria: {data['category']}")
+    print(f"  Confiança: {data['confidence']}")
+    print(f"  Motivo:    {data['reason']}")
+
+    # 7. confiança baixa -> deveria ir para revisão humana.
+    if data["confidence"] < CONFIDENCE_THRESHOLD:
+        print()
+        print(f"Confiança abaixo de {CONFIDENCE_THRESHOLD}: este ticket deveria "
+              "ir para REVISÃO HUMANA.")
 
 
 if __name__ == "__main__":
