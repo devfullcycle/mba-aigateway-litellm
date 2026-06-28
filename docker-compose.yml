@@ -8,6 +8,8 @@ services:
     environment:
       # Chave real da OpenAI (usada internamente pelo proxy)
       OPENAI_API_KEY: ${OPENAI_API_KEY}
+      # Chave real da Anthropic (usada internamente pelo proxy)
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       # Master key local que protege o acesso ao proxy
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
     volumes:

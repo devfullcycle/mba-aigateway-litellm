@@ -8,8 +8,10 @@ Arquitetura demonstrada:
 Pontos importantes:
 1. A aplicação NÃO chama mais a OpenAI diretamente.
 2. A aplicação chama o LiteLLM Proxy (via HTTP, em http://localhost:4000).
-3. O modelo usado pela aplicação é um nome INTERNO da gateway: "developer-assistant".
-   (A aplicação não sabe qual modelo real está por trás — isso é decidido no proxy.)
+3. A aplicação escolhe uma CAPACIDADE INTERNA da gateway (developer-assistant
+   ou architecture-advisor), não um modelo direto do provider. Ela não sabe que
+   developer-assistant usa OpenAI e architecture-advisor usa Anthropic — isso é
+   decidido no proxy.
 
 Usamos o SDK da OpenAI apenas como um client HTTP compatível com a API OpenAI.
 Nenhum framework, nenhum SDK do LiteLLM é usado aqui.
@@ -24,8 +26,10 @@ from openai import OpenAI
 # Carrega variáveis do .env (LITELLM_MASTER_KEY etc.)
 load_dotenv()
 
-# Nome INTERNO do modelo, exposto pela gateway (não é "gpt-4.1-mini" aqui!)
-MODEL = "developer-assistant"
+# Capacidade interna escolhida pela aplicação, vinda de AI_GATEWAY_MODEL.
+# É um nome INTERNO da gateway (não é "gpt-4.1-mini" nem "claude-..." aqui!).
+# Default: "developer-assistant" se a variável não estiver definida.
+MODEL = os.environ.get("AI_GATEWAY_MODEL", "developer-assistant")
 
 # Pergunta padrão caso nenhuma seja passada na linha de comando
 DEFAULT_QUESTION = (
@@ -52,7 +56,7 @@ def main() -> None:
     question = " ".join(sys.argv[1:]).strip() or DEFAULT_QUESTION
 
     # Chamada compatível com a API OpenAI, mas resolvida pelo proxy.
-    # Note que usamos o nome interno "developer-assistant".
+    # O "model" aqui é uma capacidade interna da gateway, não um modelo do provider.
     response = client.chat.completions.create(
         model=MODEL,
         messages=[
