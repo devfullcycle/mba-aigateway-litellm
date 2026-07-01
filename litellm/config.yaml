@@ -3,20 +3,32 @@
 # Capacidade interna para classificar tickets de suporte, com uma alternativa
 # técnica para fallback. A aplicação só conhece "support-ticket-classifier" e
 # NÃO sabe qual provider/modelo físico está por trás, nem que existe um backup.
+#
+# Os modelos físicos são lidos de VARIÁVEIS DE AMBIENTE (PRIMARY_MODEL e
+# BACKUP_MODEL). Assim dá para trocar os modelos só mexendo no .env e
+# reiniciando o container, sem editar este arquivo.
 model_list:
   # Capacidade PRINCIPAL -> por trás, OpenAI.
   # É a única capacidade que a aplicação chama diretamente.
+  #
+  # DEMONSTRAÇÃO: aponte PRIMARY_MODEL para um modelo INEXISTENTE, simulando
+  # que o provider primário está indisponível. Assim o Proxy é OBRIGADO a
+  # acionar o fallback técnico — é exatamente isso que queremos exercitar.
   - model_name: support-ticket-classifier          # nome interno exposto pela gateway
     litellm_params:
-      model: openai/gpt-4.1-mini                    # modelo físico (OpenAI)
-      api_key: os.environ/OPENAI_API_KEY            # chave real da OpenAI
+      model: os.environ/PRIMARY_MODEL              # modelo físico primário (via env)
+      api_key: os.environ/OPENAI_API_KEY           # chave real da OpenAI
 
   # Alternativa TÉCNICA -> por trás, Anthropic.
   # Existe apenas para o Proxy usar como backup; a aplicação não a chama.
   # Atenção: fallback técnico NÃO garante resposta semanticamente equivalente.
+  #
+  # DEMONSTRAÇÃO: aponte BACKUP_MODEL para o modelo mais FRACO/barato disponível
+  # (ex.: Haiku da Anthropic). Ele responde (HTTP 200), mas é "mais burro": a
+  # confiança que ele reporta tende a ficar ABAIXO do CONFIDENCE_THRESHOLD.
   - model_name: support-ticket-classifier-backup    # nome interno só para fallback
     litellm_params:
-      model: anthropic/claude-sonnet-4-6            # modelo físico (Anthropic)
+      model: os.environ/BACKUP_MODEL                # modelo físico de backup (via env)
       api_key: os.environ/ANTHROPIC_API_KEY         # chave real da Anthropic
 
 # Fallback técnico: se "support-ticket-classifier" falhar (após os retries),

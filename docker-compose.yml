@@ -12,6 +12,12 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       # Master key local que protege o acesso ao proxy
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      # Modelo físico PRINCIPAL (ex.: openai/gpt-4.1-mini). Para demonstrar o
+      # fallback, aponte para um modelo inexistente e force a falha do primário.
+      PRIMARY_MODEL: ${PRIMARY_MODEL:-openai/gpt-4o-provider-indisponivel}
+      # Modelo físico de BACKUP (ex.: anthropic/claude-haiku-4-5). Use o modelo
+      # mais fraco disponível para mostrar o limite do fallback técnico.
+      BACKUP_MODEL: ${BACKUP_MODEL:-anthropic/claude-haiku-4-5}
     volumes:
       # Monta o config.yaml dentro do container
       - ./litellm/config.yaml:/app/config.yaml:ro

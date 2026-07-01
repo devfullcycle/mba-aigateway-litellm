@@ -6,12 +6,13 @@ Arquitetura demonstrada:
     Aplicação Python  ->  LiteLLM Proxy  ->  OpenAI ou Anthropic (fallback)
 
 Ponto didático deste exemplo (o limite do fallback técnico):
-- O FALLBACK TÉCNICO responde a pergunta "foi possível tentar outro caminho?".
-  Isso é resolvido no Proxy: se o provider principal falhar, ele tenta o backup.
-- A VALIDAÇÃO DA RESPOSTA responde a outra pergunta: "o resultado serve para o
-  caso de uso?". Uma resposta HTTP 200 ainda pode ser inválida para a regra do
-  produto (JSON malformado, categoria inválida, confiança baixa...).
-- Essa decisão ainda pertence à APLICAÇÃO, não ao Proxy.
+- O FALLBACK TÉCNICO responde "foi possível tentar outro caminho?". Isso é
+  resolvido no Proxy: se o provider principal falhar, ele tenta o backup.
+- Mas TER fallback não basta se o modelo de backup é FRACO. Ele responde
+  (HTTP 200), porém entrega algo que NÃO cumpre o contrato da aplicação —
+  aqui, o backup desobedece o formato pedido (JSON puro) e a resposta é
+  inutilizável para o fluxo de negócio.
+- Quem percebe isso é a APLICAÇÃO, não o Proxy.
 
 A aplicação só conhece o nome interno da gateway: "support-ticket-classifier".
 Ela não chama o backup diretamente nem importa SDKs nativos dos providers.
@@ -34,22 +35,52 @@ MODEL = "support-ticket-classifier"
 # Categorias permitidas pela regra do produto.
 ALLOWED_CATEGORIES = {"billing", "technical", "account", "other"}
 
-# Limite de confiança abaixo do qual o ticket deveria ir para revisão humana.
-CONFIDENCE_THRESHOLD = 0.7
-
 # Mensagem padrão caso nenhuma seja passada na linha de comando.
+# É a MESMA mensagem nos dois cenários (provider primário no ar OU em fallback).
+# O ticket é claro (billing). O que muda no resultado é a QUALIDADE de quem
+# responde: o modelo forte devolve JSON puro (passa); o backup fraco desobedece
+# o formato pedido e quebra o contrato. Mesmo input, saída inutilizável.
 DEFAULT_MESSAGE = "Fui cobrado duas vezes na minha assinatura e quero resolver isso."
 
-# O system prompt exige resposta ESTRITAMENTE em JSON, no formato esperado.
+# O system prompt exige resposta ESTRITAMENTE em JSON puro, no formato esperado.
 SYSTEM_PROMPT = (
     "Você é um classificador de tickets de suporte. "
     "Responda ESTRITAMENTE em JSON válido, sem texto fora do JSON, "
+    "SEM blocos de código markdown e SEM crases (```). "
+    "Responda apenas com o objeto JSON puro, "
     "exatamente neste formato: "
-    '{"category":"billing|technical|account|other","confidence":0.0,'
-    '"reason":"explicação curta"}. '
-    "category deve ser uma de: billing, technical, account, other. "
-    "confidence deve ser um número entre 0.0 e 1.0."
+    '{"category":"billing|technical|account|other","reason":"explicação curta"}. '
+    "category deve ser uma de: billing, technical, account, other."
 )
+
+
+def contrato_quebrado(raw):
+    """Verifica se a resposta cumpre o contrato da aplicação.
+
+    Retorna None se estiver tudo certo, ou uma string dizendo EXATAMENTE o que
+    quebrou. É aqui que fica evidente o limite do fallback: o backup fraco
+    responde, mas viola o contrato.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return "a resposta veio vazia."
+
+    # O prompt pediu JSON PURO. O modelo fraco costuma embrulhar em markdown.
+    if raw.lstrip().startswith("```"):
+        return "não é JSON puro — veio embrulhada em markdown/crases (```)."
+
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        return f"não é JSON válido ({e.msg})."
+
+    if not isinstance(data, dict):
+        return "não é um objeto JSON."
+    if "category" not in data:
+        return "falta o campo obrigatório 'category'."
+    if data["category"] not in ALLOWED_CATEGORIES:
+        return f"categoria '{data['category']}' não é permitida."
+
+    return None  # contrato cumprido
 
 
 def main() -> None:
@@ -81,52 +112,20 @@ def main() -> None:
     print(raw)
     print()
 
-    # --- A partir daqui, a APLICAÇÃO decide se a resposta serve ao fluxo ---
+    # --- A APLICAÇÃO decide se a resposta serve ao fluxo ---
     # O fallback técnico só garante que houve uma tentativa (status 200).
-    # A validação abaixo é quem garante que o resultado é utilizável.
-
-    try:
-        data = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        print("Resposta INVÁLIDA: o JSON não pôde ser interpretado.")
-        print("O fallback técnico pode ter funcionado, mas a resposta não "
-              "serve para o fluxo.")
+    problema = contrato_quebrado(raw)
+    if problema:
+        print(f"QUEBROU: {problema}")
+        print()
+        print("O fallback respondeu (HTTP 200), mas o modelo de backup é fraco:")
+        print("ter fallback não adianta se a resposta não serve para o fluxo.")
         return
 
-    # 4. campos obrigatórios existem?
-    if not all(k in data for k in ("category", "confidence", "reason")):
-        print("Resposta INVÁLIDA: faltam campos obrigatórios.")
-        print("O fallback técnico pode ter funcionado, mas a resposta não "
-              "serve para o fluxo.")
-        return
-
-    # 5. category está nas categorias permitidas?
-    if data["category"] not in ALLOWED_CATEGORIES:
-        print(f"Resposta INVÁLIDA: categoria '{data['category']}' não permitida.")
-        print("O fallback técnico pode ter funcionado, mas a resposta não "
-              "serve para o fluxo.")
-        return
-
-    # 6. confidence é número?
-    if not isinstance(data["confidence"], (int, float)) or isinstance(
-        data["confidence"], bool
-    ):
-        print("Resposta INVÁLIDA: 'confidence' não é um número.")
-        print("O fallback técnico pode ter funcionado, mas a resposta não "
-              "serve para o fluxo.")
-        return
-
-    # Resposta válida: imprime categoria, confiança e motivo.
+    data = json.loads(raw)
     print("Resposta VÁLIDA para o fluxo:")
     print(f"  Categoria: {data['category']}")
-    print(f"  Confiança: {data['confidence']}")
-    print(f"  Motivo:    {data['reason']}")
-
-    # 7. confiança baixa -> deveria ir para revisão humana.
-    if data["confidence"] < CONFIDENCE_THRESHOLD:
-        print()
-        print(f"Confiança abaixo de {CONFIDENCE_THRESHOLD}: este ticket deveria "
-              "ir para REVISÃO HUMANA.")
+    print(f"  Motivo:    {data.get('reason', '')}")
 
 
 if __name__ == "__main__":
